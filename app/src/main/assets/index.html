@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>NoPop VoiceMemo</title><style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}body{margin:0;font-family:system-ui,Roboto,sans-serif;padding:calc(14px + env(safe-area-inset-top)) 16px 32px}
+.brand{font-size:12px;letter-spacing:2px;font-weight:700}.brand b{color:#ffd166}h1{margin:2px 0 4px;font-size:31px}.sub{opacity:.78;font-size:14px;margin-bottom:12px;line-height:1.45}
+.card{border-radius:18px;padding:16px;margin-bottom:14px;border:1px solid}h2{font-size:17px;margin:2px 0 10px}
+.btn{border:0;border-radius:12px;padding:14px 10px;font-size:16px;font-weight:700;min-height:54px;cursor:pointer}.btn:active{transform:scale(.98)}
+.chips{display:flex;gap:8px;flex-wrap:wrap}.chip{border-radius:999px;padding:10px 15px;font-size:15px;min-height:48px;border:1px solid;background:transparent;color:inherit;cursor:pointer}
+.chip.on{background:#ffd166;color:#1a1405;border-color:#ffd166;font-weight:700}
+.hud{position:fixed;top:calc(8px + env(safe-area-inset-top));right:10px;font-size:11px;opacity:.55;background:rgba(0,0,0,.35);color:#fff;padding:4px 8px;border-radius:999px;pointer-events:none;z-index:5;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;height:40px;accent-color:#ffd166}label{font-size:13px;letter-spacing:.5px}
+.toggle{display:flex;justify-content:space-between;align-items:center;padding:11px 0;border-bottom:1px solid rgba(128,128,128,.25);font-size:16px;gap:12px}
+.toggle input{width:27px;height:27px;accent-color:#ffd166;flex:none}.small{font-size:13px;opacity:.75;line-height:1.5}
+.foot{text-align:center;opacity:.65;font-size:12px;margin-top:18px;line-height:1.6}
+
+body{background:#1a1024;color:#f3eafd}.card{background:#261839;border-color:#453065}.brand{color:#c9a7ff}.chip{border-color:#453065}
+</style></head><body>
+<div class="hud" id="hud">0 memos</div>
+<div class="brand">NOPOP <b>•</b> AD-FREE GAMES AND APPS</div>
+<h1>🎙️ VoiceMemo</h1><div class="sub">Quick voice notes that stay on your phone. No account, no upload, no transcription — just your voice, saved locally.</div>
+<div class="card" style="text-align:center">
+<div id="timer" style="font-size:52px;font-weight:800;font-variant-numeric:tabular-nums">0:00</div>
+<div id="status" class="small" style="min-height:22px">Tap Record and allow the microphone when Android asks.</div>
+<div style="display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:10px;margin-top:10px">
+<button class="btn" id="rec" style="background:#ff6b6b;color:#fff">● Record</button>
+<button class="btn" id="marker" style="background:#2b4a67;color:#fff" disabled>⚑ Marker</button>
+<button class="btn" id="stop" style="background:#3a3f4a;color:#fff" disabled>■ Stop</button></div>
+<div id="markers" class="small" style="margin-top:8px"></div></div>
+<div class="card"><h2>Your memos</h2><div id="list"><p class="small">No memos yet. Your recordings will appear here.</p></div>
+<p class="small">Memos are stored only in this app on this device. Deleting a memo removes it for good. VoiceMemo does not transcribe speech.</p></div>
+
+<div class="foot">NoPop — AD-FREE GAMES AND APPS<br>No ads. No popups. Just play.<br>By Maximozzilla · Works offline</div>
+<script>
+function fmtTime(s){s=Math.max(0,Math.floor(s||0));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0");}
+function memoName(d){return "Memo "+new Date(d).toLocaleString([],{day:"numeric",month:"short",hour:"numeric",minute:"2-digit"});}
+function sortMemos(a){return a.slice().sort((x,y)=>y.created-x.created);}
+function addMarker(list,t){const m=(list||[]).concat([Math.round(t*10)/10]);return [...new Set(m)].sort((a,b)=>a-b);}
+globalThis.__test={fmtTime,memoName,sortMemos,addMarker};
+if(typeof document!=="undefined"){
+const $=id=>document.getElementById(id);
+let recorder=null,chunks=[],stream=null,startAt=0,tick=null,curMarkers=[],db=null,urls=[];
+function openDb(){return new Promise((res,rej)=>{const r=indexedDB.open("voicememo",1);
+  r.onupgradeneeded=()=>r.result.createObjectStore("memos",{keyPath:"id"});
+  r.onsuccess=()=>{db=r.result;res(db)};r.onerror=()=>rej(r.error);});}
+function tx(mode,fn){return new Promise((res,rej)=>{const t=db.transaction("memos",mode);const s=t.objectStore("memos");const q=fn(s);
+  if(q){q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);}else t.oncomplete=()=>res();});}
+async function refresh(){
+  urls.forEach(u=>URL.revokeObjectURL(u));urls=[];
+  let memos=[]; try{memos=sortMemos(await tx("readonly",s=>s.getAll())||[]);}catch(e){}
+  $("hud").textContent=memos.length+(memos.length===1?" memo":" memos");
+  const list=$("list"); list.innerHTML=memos.length?"":'<p class="small">No memos yet. Your recordings will appear here.</p>';
+  memos.forEach(m=>{const url=URL.createObjectURL(m.blob);urls.push(url);
+    const d=document.createElement("div");d.style.cssText="border-top:1px solid rgba(128,128,128,.3);padding:12px 0";
+    d.innerHTML='<b></b> <span class="small"></span><audio controls style="width:100%;margin:8px 0"></audio><div class="mk chips"></div>';
+    d.querySelector("b").textContent=m.name; d.querySelector("span").textContent="· "+fmtTime(m.duration);
+    const audio=d.querySelector("audio");audio.src=url;
+    (m.markers||[]).forEach(t=>{const b=document.createElement("button");b.className="chip";b.textContent="⚑ "+fmtTime(t);
+      b.onclick=()=>{audio.currentTime=t;audio.play();};d.querySelector(".mk").appendChild(b);});
+    const del=document.createElement("button");del.className="btn";del.textContent="Delete";
+    del.style.cssText="background:#3a3f4a;color:#fff;width:100%;margin-top:8px;min-height:48px";
+    del.onclick=async()=>{await tx("readwrite",s=>s.delete(m.id));refresh();};
+    const ren=document.createElement("button");ren.className="btn";ren.textContent="Rename";
+    ren.style.cssText="background:#2b4a67;color:#fff;width:100%;margin-top:8px;min-height:48px";
+    ren.onclick=async()=>{const n=prompt("Memo name",m.name);if(n&&n.trim()){m.name=n.trim().slice(0,60);await tx("readwrite",s=>s.put(m));refresh();}};
+    d.appendChild(ren);d.appendChild(del);list.appendChild(d);});
+}
+function setRecUI(on){$("rec").disabled=on;$("stop").disabled=!on;$("marker").disabled=!on;$("rec").style.opacity=on?.5:1;}
+async function start(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||typeof MediaRecorder==="undefined"){
+    $("status").textContent="Recording is not available in this WebView on this device. Try updating Android System WebView, then reopen VoiceMemo.";return;}
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:true});}
+  catch(e){$("status").textContent="Microphone permission was not granted. Allow it in Android Settings → Apps → NoPop VoiceMemo → Permissions, then try again.";return;}
+  chunks=[];curMarkers=[];$("markers").textContent="";
+  try{recorder=new MediaRecorder(stream);}catch(e){$("status").textContent="This device could not start the recorder ("+e.message+").";stream.getTracks().forEach(t=>t.stop());return;}
+  recorder.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data);};
+  recorder.onstop=async()=>{
+    clearInterval(tick);const dur=(Date.now()-startAt)/1000;
+    stream.getTracks().forEach(t=>t.stop());setRecUI(false);
+    const blob=new Blob(chunks,{type:recorder.mimeType||"audio/webm"});
+    if(blob.size<200){$("status").textContent="That was too short to save.";$("timer").textContent="0:00";return;}
+    const memo={id:Date.now()+"-"+Math.random().toString(36).slice(2,7),name:memoName(Date.now()),created:Date.now(),duration:dur,markers:curMarkers,blob};
+    try{await tx("readwrite",s=>s.put(memo));$("status").textContent="Saved on this device ✓";}catch(e){$("status").textContent="Could not save — device storage may be full.";}
+    $("timer").textContent="0:00";refresh();};
+  recorder.start(250);startAt=Date.now();setRecUI(true);$("status").textContent="Recording… tap ⚑ Marker to flag a moment.";
+  tick=setInterval(()=>{$("timer").textContent=fmtTime((Date.now()-startAt)/1000);},250);
+}
+$("rec").onclick=start;
+$("stop").onclick=()=>{if(recorder&&recorder.state!=="inactive")recorder.stop();};
+$("marker").onclick=()=>{if(!startAt)return;curMarkers=addMarker(curMarkers,(Date.now()-startAt)/1000);
+  $("markers").textContent="Markers: "+curMarkers.map(fmtTime).join("  ");};
+openDb().then(refresh).catch(()=>{$("status").textContent="Local storage is unavailable, so memos cannot be saved on this device.";});
+}
+</script></body></html>
